@@ -8,14 +8,14 @@ from rclpy.qos import qos_profile_sensor_data as sensor_qos
 from cv_bridge import CvBridge
 from sensor_msgs.msg import Image, LaserScan, JointState
 from std_msgs.msg import Float64MultiArray
-from .policy import camera_heading, command, wheels, Steering, StuckMonitor, scan_valid, FinishDetector
+from .policy import wheels, Steering, FinishDetector
 
 
 def wrap(angle):
     return (angle + np.pi) % (2 * np.pi) - np.pi
 
 
-def decide(scan, lidar_yaw, camera, camera_yaw, camera_fresh, steering=None):
+def decide(scan, lidar_yaw, steering):
     angles, ranges = scan
     angles = wrap(angles + lidar_yaw)
     front = np.abs(angles) < .30
@@ -24,15 +24,10 @@ def decide(scan, lidar_yaw, camera, camera_yaw, camera_fresh, steering=None):
             np.any((angles > -.10) & (angles < 0)) and
             np.any((angles > 0) & (angles < .10))):
         return 0., 0., 'WAIT_FORWARD_SCAN'
-    if not scan_valid(angles, ranges):
-        return 0., 0., 'WAIT_SCAN'
-    hint, confidence = camera
-    if not camera_fresh or abs(camera_yaw) > .65:
-        confidence = 0.
-    v, w = (steering.command if steering is not None else command)(angles, ranges, float(wrap(hint + camera_yaw)), confidence)
+    v, w = steering.command(angles, ranges)
     if not np.isfinite(v) or not np.isfinite(w):
         return 0., 0., 'INVALID_COMMAND'
-    return v, w, (steering.mode if steering is not None else 'DRIVE') if abs(v) + abs(w) > 1e-5 else 'BLOCKED_BY_SCAN'
+    return v, w, steering.mode if abs(v) + abs(w) > 1e-5 else 'BLOCKED_BY_SCAN'
 
 
 class Driver(Node):
@@ -42,7 +37,6 @@ class Driver(Node):
         self.steering = Steering()
         self.finish = FinishDetector()
         self.last_report = -1e9
-        self.turn_hint = (0., 0.)
         self.scan_data = (np.array([]), np.array([]))
         self.joints = {}
         self.measured = {}
@@ -54,7 +48,7 @@ class Driver(Node):
         self.create_subscription(LaserScan, '/diff_drive/scan', self.scan, sensor_qos)
         self.create_subscription(JointState, '/joint_states', self.pose, sensor_qos)
         self.create_timer(.05, self.tick)
-        self.get_logger().info('ROBOT V11: corridor centering, measured corner width, footprint check')
+        self.get_logger().info('Autonomous driver started')
 
     def fresh(self, key, now):
         return now - self.times.get(key, -1e9) < (.35 if key == 'lidar' else .75)
@@ -109,7 +103,7 @@ class Driver(Node):
         elif not self.fresh('lidar', now) or not self.fresh('lidar_joint', now):
             reason = 'WAIT_LIDAR_OR_JOINT'
         else:
-            v, w, reason = decide(self.scan_data, lidar_yaw, self.turn_hint, camera_yaw, camera_fresh, self.steering)
+            v, w, reason = decide(self.scan_data, lidar_yaw, self.steering)
         limit = self.finish.limit(now)
         if self.finish.finished:
             v = w = 0.
@@ -122,16 +116,13 @@ class Driver(Node):
                 w *= limit / v
                 v = limit
             reason = 'FINISH_PASS' if self.finish.passing else 'FINISH_APPROACH'
-        elif not camera_fresh:
-            v = w = 0.
-            reason = 'WAIT_CAMERA'
         cmd = wheels(v, w)
         self.out.publish(Float64MultiArray(data=cmd))
         if now - self.last_report >= 1.:
             actual = [round(self.measured.get(j, float('nan')), 2) for j in ('wheel_left_joint', 'wheel_right_joint')]
             self.get_logger().info(
                 f'{reason} armed={self.finish.armed} green={self.finish.score:.4f} remaining={None if self.finish.target is None else round(self.finish.target-self.finish.travel,2)} v={v:.2f} w={w:.2f} camera={camera_yaw:.2f} lidar={lidar_yaw:.2f} '
-                f'visual={self.turn_hint[1]:.2f} cmd={[round(c, 2) for c in cmd]} '
+                f'cmd={[round(c, 2) for c in cmd]} '
                 f'actual={actual} subs={wheel_subs}/{sensor_subs}')
             self.last_report = now
 

@@ -24,7 +24,7 @@ def run(x=1.15,y=1.,yaw=0.,seed=0,noise=0.,stress=False):
   with np.errstate(divide='ignore',invalid='ignore'):
    dist=(delta[:,0]*D[:,1]-delta[:,1]*D[:,0])/det; frac=(delta[:,0]*u[:,1,None]-delta[:,1]*u[:,0,None])/det
   ranges=np.min(np.where((dist>0)&(frac>=0)&(frac<=1),dist,10.),axis=1); ranges=np.clip(ranges+rng.normal(0,noise,len(ranges)),.08,10.)
-  v,w=command(scan_angles,ranges,.35*np.sin(tick*.04) if stress else 0.,.8 if stress else 0.); previous=x
+  v,w=command(scan_angles,ranges); previous=x
   if stress:
    av+=.45*(v-av); aw+=.45*(w-aw); v,w=av,aw
   # Perturb applied velocities independently (not seen by the policy).

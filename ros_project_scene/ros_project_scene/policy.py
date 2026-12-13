@@ -11,7 +11,6 @@ PREDICTION_TIME = 1.1
 TURN_MARGIN = .035
 DRIVE_MARGIN = .18
 STEERING_GAIN = 1.65
-CAMERA_WEIGHT = 0.
 
 
 def scan_valid(angles, ranges):
@@ -28,20 +27,6 @@ def scan_points(angles, ranges):
     valid = np.isfinite(ranges) & (ranges >= MIN_RANGE) & (ranges < 9.98)
     a, r = angles[valid], ranges[valid]
     return np.column_stack((LIDAR_X + r*np.cos(a), LIDAR_Y + r*np.sin(a)))
-
-
-def camera_heading(frame):
-    import cv2
-    height, width = frame.shape[:2]
-    band = frame[int(.40 * height):int(.68 * height)]
-    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, (0, 60, 18), (12, 255, 255))
-    mask |= cv2.inRange(hsv, (165, 60, 18), (179, 255, 255))
-    density = np.array([part.mean() / 255 for part in np.array_split(mask, 9, axis=1)])
-    weights = (1 - density) ** 3
-    if density.max() - density.min() < .08:
-        return 0., 0.
-    return float(np.average(np.linspace(.48, -.48, 9), weights=weights + .001)), float(np.ptp(density))
 
 
 def wall_fit(p):
@@ -84,7 +69,7 @@ class Steering:
         self.mode='STRAIGHT'
         self.desired=1.0
         self.corner_depth=1.15
-    def command(self,angles,ranges,camera_angle,confidence):
+    def command(self, angles, ranges):
         angles=np.asarray(angles); ranges=np.asarray(ranges)
         if not scan_valid(angles, ranges):
             self.mode = 'WAIT_SCAN'
@@ -127,10 +112,9 @@ class Steering:
             self.desired=float(np.clip((right[1]+left[1])/2., .90,2.3))
         if right is not None: target=right[0]+np.clip(.65*(self.desired-right[1]),-.42,.42)
         elif left is not None: target=-left[0]+np.clip(.65*(left[1]-.90),-.35,.35)
-        visual=float(np.clip(confidence,0,1)*np.clip(camera_angle,-.48,.48)); target+=CAMERA_WEIGHT*visual
         if left is not None and left[1]<.69: target=min(target,-.35*(.69-left[1])-.035)
         if right is not None and right[1]<.69: target=max(target,.65*(.69-right[1])+.12)
-        w=float(np.clip(STEERING_GAIN*target,-.72,.72)); v=min(1.40,max(.12,1.0*(room-self.corner_depth+.12)))/(1+.3*abs(w)+.2*abs(visual))
+        w=float(np.clip(STEERING_GAIN*target,-.72,.72)); v=min(1.40,max(.12,1.0*(room-self.corner_depth+.12)))/(1+.3*abs(w))
         if clearance(p,v,w)<DRIVE_MARGIN:
             cand=[]
             for vv in (v,.25,.12,0.):
@@ -143,57 +127,6 @@ class Steering:
             else:
                 self.mode='BLOCKED'; v=w=0.
         return float(v),float(w)
-
-
-_default=Steering()
-def command(angles,ranges,camera_angle,confidence):
-    return _default.command(angles,ranges,camera_angle,confidence)
-
-
-class StuckMonitor:
-    """Stop on unchanged observations during a commanded manoeuvre.
-
-    Reverse is intentionally disabled: the forward lidar cannot verify rear clearance.
-    A latched stop requires an explicit node restart after inspection.
-    """
-    def __init__(self):
-        self.reset()
-
-    def reset(self):
-        self.reference = None
-        self.since = 0.
-        self.blocked = False
-
-    def update(self, now, angles, ranges, v, w):
-        if self.blocked:
-            return 0., 0., 'STUCK_STOP'
-        if not scan_valid(angles, ranges):
-            self.reference = None
-            return 0., 0., 'WAIT_SCAN'
-        ranges = np.asarray(ranges)
-        angles = np.asarray(angles)
-        near = (abs(angles) < .55) & (ranges >= MIN_RANGE)
-        p = scan_points(angles, ranges)
-        close = bool((np.any(near) and np.percentile(ranges[near], 20) < 1.3)
-                     or clearance(p, 0., 0.) < .20)
-        moving = (v > .13 and close) or (abs(w) > .17 and len(p) >= 8)
-        if not moving:
-            self.reference = None
-            return v, w, None
-        if self.reference is None or self.reference.shape != ranges.shape:
-            self.reference = ranges.copy()
-            self.since = now
-        elif now - self.since >= 5.0:
-            valid = (ranges >= MIN_RANGE) & (ranges <= MAX_RANGE) & (self.reference >= MIN_RANGE) & (self.reference <= MAX_RANGE)
-            observed = valid & ((ranges < 9.98) | (self.reference < 9.98))
-            if observed.sum() >= 8:
-                change = float(np.percentile(abs(ranges[observed] - self.reference[observed]), 80))
-                if change < .010:
-                    self.blocked = True
-                    return 0., 0., 'STUCK_STOP'
-            self.reference = ranges.copy()
-            self.since = now
-        return v, w, None
 
 
 def wheels(speed, turn):

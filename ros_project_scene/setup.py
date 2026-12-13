@@ -32,7 +32,6 @@ setup(
     entry_points={
         'console_scripts': [
             'drive = ros_project_scene.drive:main',
-            'lap = ros_project_scene.lap:main',
         ],
     },
 )
