@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<robot>
+  <gazebo>
+
+    <plugin filename="gz_ros2_control-system"
+      name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <hold_joints>true</hold_joints>
+      <position_proportional_gain>0.04</position_proportional_gain>
+      <parameters>
+      $(find ros_project_scene)/config/diff_control.yaml
+      </parameters>
+    </plugin>
+    
+    <plugin
+        filename="gz-sim-joint-state-publisher-system"
+        name="gz::sim::systems::JointStatePublisher">
+    </plugin>
+
+    
+
+  </gazebo>
+
+
+
+</robot>

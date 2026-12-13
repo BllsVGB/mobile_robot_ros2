@@ -1,0 +1,17 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+    use_sim_time: true
+    velocity_controller:
+      type: velocity_controllers/JointGroupVelocityController
+    sensor_orientation_controller:
+      type: forward_command_controller/ForwardCommandController
+
+velocity_controller:
+  ros__parameters:
+    joints: [wheel_left_joint, wheel_right_joint]
+
+sensor_orientation_controller:
+  ros__parameters:
+    joints: [camera_joint, lidar_joint]
+    interface_name: position
